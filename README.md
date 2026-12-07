@@ -1,76 +1,206 @@
 # BirdRepelNotifier
 
-A Discord bot for the BirdRepelNotifier project.
+BirdRepelNotifier is the Discord notification service for the Smart Bird Repellent System. It reads the system's live state from Firebase Realtime Database and posts an alert to Discord when a safety condition is violated, when the live stream is unavailable, or when the system's operating mode changes. Every critical alert is followed by a recovery message once the condition has cleared.
 
-## Prerequisites
+## Contents
 
-- **Python 3.8+** installed
-- A Discord bot application from the [Discord Developer Portal](https://discord.com/developers/applications) with **Message Content Intent** enabled (**Bot** → **Privileged Gateway Intents** → toggle **Message Content Intent** on)
+1. [Requirements](#1-requirements)
+2. [Installation](#2-installation)
+3. [Configuration](#3-configuration)
+4. [Running the Bot](#4-running-the-bot)
+5. [Verifying the Setup](#5-verifying-the-setup)
+6. [Alert Reference](#6-alert-reference)
+7. [Firebase Data Requirements](#7-firebase-data-requirements)
+8. [Project Structure](#8-project-structure)
+9. [Testing](#9-testing)
+10. [Troubleshooting](#10-troubleshooting)
 
-## 1. Configure Environment Variables
+## 1. Requirements
 
-Create a `.env` file in the project root directory and add your bot token:
+- Python 3.9 or later
+- A Discord application with a bot user, created in the [Discord Developer Portal](https://discord.com/developers/applications)
+  - Under **Bot** > **Privileged Gateway Intents**, enable **Message Content Intent**.
+  - Invite the bot to your server with the **View Channels**, **Send Messages** and **Embed Links** permissions.
+- The URL of the project's Firebase Realtime Database (for example `https://<project-id>-default-rtdb.<region>.firebasedatabase.app`)
 
-```env
-DISCORD_TOKEN=your_discord_bot_token_here
+## 2. Installation
+
+Open a terminal in the project directory.
+
+**macOS / Linux**
+
+```bash
+python3 -m venv venv
+source venv/bin/activate
+pip install -r requirements.txt
 ```
 
-## 2. Setup & Run
+**Windows (PowerShell)**
 
-### macOS
+```powershell
+python -m venv venv
+.\venv\Scripts\Activate.ps1
+pip install -r requirements.txt
+```
 
-1. Open Terminal in the project directory.
-2. Create and activate a virtual environment (recommended):
-   ```bash
-   python3 -m venv venv
-   source venv/bin/activate
-   ```
-3. Install dependencies:
-   ```bash
-   pip install discord.py python-dotenv
-   ```
-4. Run the bot:
-   ```bash
-   python3 bot.py
-   ```
+If PowerShell blocks the activation script, run `Set-ExecutionPolicy -ExecutionPolicy RemoteSigned -Scope CurrentUser` once and try again. In Command Prompt, use `venv\Scripts\activate.bat` instead.
 
-> **macOS SSL Error (`CERTIFICATE_VERIFY_FAILED`)**
-> If you installed Python from python.org and see an `SSLCertVerificationError` when starting the bot, run Python's bundled certificate installer once (replace `3.15` with your Python version):
-> ```bash
-> "/Applications/Python 3.15/Install Certificates.command"
-> ```
+## 3. Configuration
 
-### Windows
+Copy the example file and fill in the values:
 
-1. Open PowerShell or Command Prompt in the project directory.
-2. Create and activate a virtual environment (recommended):
-   - **PowerShell:**
-     ```powershell
-     python -m venv venv
-     .\venv\Scripts\Activate.ps1
-     ```
-     *(If PowerShell blocks script execution, run `Set-ExecutionPolicy -ExecutionPolicy RemoteSigned -Scope CurrentUser` once first.)*
-   - **Command Prompt (cmd):**
-     ```cmd
-     python -m venv venv
-     venv\Scripts\activate.bat
-     ```
-3. Install dependencies:
-   ```bash
-   pip install discord.py python-dotenv
-   ```
-4. Run the bot:
-   ```bash
-   python bot.py
-   ```
+```bash
+cp .env.example .env
+```
 
-## 3. Verify
+| Variable | Required | Description |
+|---|---|---|
+| `DISCORD_TOKEN` | Yes | The bot token from the Developer Portal (**Bot** > **Reset Token**). |
+| `FIREBASE_DB_URL` | For alerts | The Realtime Database URL. If left empty, the bot runs in command-only mode and does not monitor the system. |
+| `DISCORD_ALERT_CHANNEL_ID` | For alerts | The channel that receives critical alerts. |
+| `DISCORD_STATUS_CHANNEL_ID` | No | The channel for status and information messages. Defaults to the alert channel. |
+| `DISCORD_ALERT_MENTION` | No | Who to mention on a new critical alert: a role ID, `here` or `everyone`. No one is mentioned by default. |
+| `FIREBASE_AUTH` | No | A database secret or ID token, required only once the database rules no longer allow public reads. |
+| `POLL_SECONDS` | No | How often Firebase is read, in seconds. Default `2`, minimum `1`. |
+| `STREAM_CHECK_SECONDS` | No | How often the live-stream URL is checked, in seconds. Default `60`, minimum `10`. |
 
-When started successfully, the terminal prints:
+To copy a channel or role ID, enable **Developer Mode** in Discord (**User Settings** > **Advanced**), then right-click the channel or role and select **Copy ID**.
+
+The `.env` file contains the bot token and must never be committed. It is already listed in `.gitignore`.
+
+## 4. Running the Bot
+
+With the virtual environment activated:
+
+```bash
+python bot.py
+```
+
+On a successful start the terminal prints:
 
 ```text
 Logged in as <BotName>#<Tag>
 ```
 
-Send `!ping` in a Discord channel where the bot has **View Channels** and **Send Messages** permissions, and it should reply with `Pong!`.
+Within a few seconds the bot posts **"บอทเริ่มเฝ้าระบบแล้ว"** to the status channel. If either `Node_01` or `Node_02` is missing from Firebase, the message says so.
 
+The bot must run continuously to deliver alerts. Run only one instance at a time; a second instance would send every alert twice.
+
+If a setting in `.env` is missing or invalid, the bot stops immediately and lists each problem.
+
+## 5. Verifying the Setup
+
+Send the following commands in any channel the bot can read:
+
+| Command | Expected result |
+|---|---|
+| `!ping` | The bot replies `Pong!`. |
+| `!status` | The bot replies with the latest sensor values, the operating mode, the live-stream URL and any alerts that are still active. |
+| `!testalert` | The bot posts a sample critical alert, marked `[ทดสอบ]`, to the alert channel. Use this to confirm that the channel ID and permissions are correct. |
+
+## 6. Alert Reference
+
+Thresholds follow Table 4 (safety conditions) of the project report.
+
+| Alert | Trigger | Level | Channel | Repeats | Recovery message |
+|---|---|---|---|---|---|
+| Object too close | `Node_02/sensors/distance_cm` below 30 cm (negative values are treated as no reading) | Critical | Alert | Every 5 minutes while active | When the distance has been 30 cm or more for 10 seconds |
+| High temperature | `Node_01/temp` at or above 45 °C | Critical | Alert | Every 10 minutes while active | When the temperature has stayed below 43 °C for 60 seconds |
+| Node_01 offline | `Node_01/ts` older than 15 seconds (requires firmware change, see section 7) | Critical | Alert | No | When a new heartbeat arrives |
+| Node_02 offline | `Node_02/uptime_sec` unchanged for 30 seconds | Warning | Status | No | When `uptime_sec` changes again |
+| Gateway restarted | `Node_02/uptime_sec` decreases | Warning | Status | No | Not applicable |
+| Stream URL changed | `birdml/streamUrl` changes | Warning | Status | No | Not applicable |
+| Stream unavailable | The stream URL fails two checks in a row (no response, or HTTP 500 or higher) | Warning | Status | No | When the next check succeeds |
+| Daytime started | `Node_01/ldr_percent` at or above 30% for 2 minutes | Information | Status | At most once every 3 hours | Not applicable |
+| Night-time started | `Node_01/ldr_percent` below 27% for 2 minutes | Information | Status | At most once every 3 hours | Not applicable |
+| Firebase unreachable | The bot cannot read Firebase for 30 seconds | Warning | Status | No | When a read succeeds |
+
+Notes on behaviour:
+
+- Alerts are sent only when a condition changes state, not on every reading. Only the first message of a critical alert mentions the configured role.
+- The values present when the bot starts are taken as the baseline. A stream URL or operating mode found at start-up does not produce a message; an unsafe condition found at start-up does.
+- A missing or non-numeric value is treated as "no data": it neither raises nor clears an alert.
+- If the gateway is already switched off when the bot starts, the Node_02 offline alert is sent 30 seconds after start-up.
+- The gap between 27% and 30% light prevents repeated day and night messages at dusk.
+- The bot reads Firebase every 2 seconds by default, so a condition that lasts less than one interval may not be reported. The device's own safety logic is not affected by this.
+- If Discord rejects a message, the bot retries twice before logging the failure.
+
+## 7. Firebase Data Requirements
+
+The bot reads two paths:
+
+```json
+{
+  "birdml": { "streamUrl": "https://....trycloudflare.com" },
+  "live_status": {
+    "Node_01": { "hum": 67.2, "ldr_percent": 0, "ldr_raw": 0, "pir": 1, "temp": 31.4 },
+    "Node_02": {
+      "decision": { "is_safe": true, "reason": "READY_TO_ACTIVATE", "safety_status": "BLOCKED", "should_work": true },
+      "sensors": { "distance_cm": -1.0, "ina219": { "bus_voltage_v": 0.0, "current_ma": 0.2, "power_mw": 0.0 } },
+      "turret": { "laser_on": false, "pan_deg": 75.0, "state": "SAFETY_BLOCK", "tilt_deg": 0.0 },
+      "uptime_sec": 3856
+    }
+  }
+}
+```
+
+| Field | Used for |
+|---|---|
+| `Node_01/temp` | High temperature |
+| `Node_01/ldr_percent` | Daytime and night-time |
+| `Node_02/sensors/distance_cm` | Object too close |
+| `Node_02/decision/is_safe` | Shown in the object alert |
+| `Node_02/uptime_sec` | Node_02 offline and gateway restarted |
+| `birdml/streamUrl` | Stream URL changed and stream unavailable |
+
+The bot also accepts the older flat layout described in the project report (`Node_02/distance_cm`, `Node_02/is_safe`).
+
+The current firmware already writes every field above. Node_01 has no field that changes on every update, so its offline alert requires one additional field: a server timestamp named `ts`, written whenever the node updates its status. With the Firebase-ESP-Client library, add the following line to the `FirebaseJson` object before it is written (for example with `Firebase.RTDB.setJSON` or `Firebase.RTDB.updateNode`):
+
+```cpp
+json.set("ts/.sv", "timestamp");
+```
+
+Until Node_01 writes `ts`, the bot skips its offline check. If Node_02 writes `ts`, the bot uses it in place of `uptime_sec`.
+
+## 8. Project Structure
+
+| File | Purpose |
+|---|---|
+| `bot.py` | Discord client: configuration, Firebase polling, message delivery and commands |
+| `alerts.py` | Alert rules and thresholds. Contains no I/O and can be tested on its own. |
+| `monitor.py` | Firebase REST reader and live-stream check |
+| `tests/test_alerts.py` | Unit tests for every alert rule |
+| `requirements.txt` | Python dependencies |
+| `.env.example` | Template for the `.env` configuration file |
+
+To change a threshold, edit the `Settings` class in `alerts.py` and run the tests.
+
+## 9. Testing
+
+```bash
+python -m unittest discover -s tests -v
+```
+
+The tests cover each alert's threshold, repeat interval, recovery delay and behaviour when data is missing. They do not require Discord or Firebase.
+
+## 10. Troubleshooting
+
+**`CERTIFICATE_VERIFY_FAILED` on macOS**
+If Python was installed from python.org, run its bundled certificate installer once, replacing `3.x` with your version:
+
+```bash
+"/Applications/Python 3.x/Install Certificates.command"
+```
+
+**`LoginFailure: Improper token has been passed`**
+The token in `.env` is wrong or has been reset. Copy a new token from the Developer Portal.
+
+**The bot is online but posts nothing**
+Check the log for a line starting with `เข้าห้อง` or `บอทส่งข้อความในห้อง`. Confirm the channel ID and that the bot has the **View Channels**, **Send Messages** and **Embed Links** permissions in that channel. Then run `!testalert`.
+
+**`!ping` gets no reply**
+Enable **Message Content Intent** in the Developer Portal and restart the bot.
+
+**Repeated `อ่าน Firebase ไม่ได้` warnings**
+Check `FIREBASE_DB_URL`. If the database rules now require authentication, set `FIREBASE_AUTH`.
